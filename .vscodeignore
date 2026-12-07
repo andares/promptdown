@@ -9,6 +9,9 @@ tmp/
 .pi-subagents/
 .pi-lens.json
 AGENTS.md
+# agent-framework：记忆 / 变更记录 / 验收账本 / 计划一律不随扩展发布
+.agents/
+specs/
 icons/concepts/
 icons/pd.svg
 tsconfig.json
