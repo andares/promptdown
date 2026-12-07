@@ -3,6 +3,28 @@
 极简标记语言 promptdown（.pd）：兼容 markdown 风格，pd ↔ JSON 双向转换。
 提供 `pdtransform` CLI、VSCode 语法高亮（TextMate grammar，无 LSP）与 AI skill。
 
+> 记忆契约（agent-framework v1）：一个事实一个家；不猜事实；进度只在 todo 工具。
+> 计划在 `specs/`（PLAN.md + 单元方案），记忆在 `.agents/memory/`，证据在 `.agents/implementations/`。
+> 结构审计：`/ask-init check`；写记忆前先读 `.agents/memory/README.md`。
+
+## 计划与记忆索引
+
+### 计划
+
+| 文件 | 拥有什么 | 何时读 |
+| --- | --- | --- |
+| `specs/PLAN.md` | 路线级计划与未决问题 | 开工前 |
+| `specs/<unit>.md` | 单工作单元：需求原文 / 方案 / 验收清单 | 做这个单元时 |
+
+### 记忆
+
+| 文件 | 拥有什么 | 何时读 |
+| --- | --- | --- |
+| `.agents/memory/README.md` | 框架契约：文件职责、写入规则、预算、压缩法 | 写记忆之前 |
+| `.agents/memory/ARCHITECTURE.md` | 分层、版本基线、决策记录、调研存档 | 改分层、选型、跨模块改动前 |
+| `.agents/memory/FINISHED.md` | 已收口工作：摘要 + 证据指针 + 历史附录 | 收口工作、查历史证据 |
+| `.agents/memory/FUTURE.md` | 延期 / 放弃 / 等触发的登记册 | 决定延期或放弃之前 |
+
 ## Package Management
 
 **两条线，不要混淆（2025-08 起约定，勿改回）：**
@@ -153,7 +175,7 @@ push tag（发版动作）→ 轮询 npm 与 provenance，未确认则退出非�
 
 ## 变更日志约定（唯一变更留档：CHANGELOG.dev.md → CHANGELOG.md）
 
-本项目**不另设 implementation-report 等留档**——变更记录的唯一载体是 CHANGELOG（发布时归档）；计划/方案文件为一次性产物（见 Conventions）。**版本号发布时才确定**——开发期禁止在 CHANGELOG.md 预写 `## X.Y.Z (未发布)` 章节（历史上 0.7–0.10 的 "(未发布)" 标记是旧方案遗留，勿模仿；已于 2026-09 清理）。
+本项目**不为产品变更另设 implementation-report 留档**——面向发布的变更记录唯一载体是 CHANGELOG（发布时归档）；agent 侧变更证据在 `.agents/implementations/`（框架记录，不替代 CHANGELOG）；计划/方案文件为一次性产物（见 Conventions）。**版本号发布时才确定**——开发期禁止在 CHANGELOG.md 预写 `## X.Y.Z (未发布)` 章节（历史上 0.7–0.10 的 "(未发布)" 标记是旧方案遗留，勿模仿；已于 2026-09 清理）。
 
 **章节格式统一为 `## X.Y.Z (YYYY-MM-DD)`**（无 `v` 前缀；日期 = 发布日，归档脚本自动写入）。
 
@@ -213,3 +235,25 @@ push tag（发版动作）→ 轮询 npm 与 provenance，未确认则退出非�
 - **editor 功能改动后必须重建 demo**：`packages/editor/` 的 `src/` 或 `demo/` 有任何改动后，必须重新构建单文件 demo——`pnpm --filter @andares/pdeditor build:demo`（或一步到位 `build:editor` = lib build + demo build），保证 `demo-dist/` 与源码同步（demo-dist 是本地产物，gitignored 不入库，但用户直接打开它查看效果，旧产物会误导）
 - `.npmignore` 控制发布内容（pnpm 复用 npm 的发布文件机制，勿删）；新增发布文件记得检查它
 - **计划/方案文件为一次性任务产物**：完成后删除，不留仓库根目录（完整过程轨迹保留在 git 历史与 commit message）；需要常驻的设计文档放 `docs/`
+
+<!-- ask-init:begin workflow v1 -->
+## Ask workflow
+
+This project uses the `@andares/pi-toolkits` ask workflow. The steps run in this order:
+
+| step | entry | what it does |
+| --- | --- | --- |
+| discuss | `/ask` | read-only consult; `scratchpad` is the only write channel |
+| spec | `/ask-spec <topic>` | research, ask questions, write `specs/<slug>.md`, review it block by block in the browser, implement only after approval |
+| record | `record_change` | after the work: write the change record and one user-visible behaviour sentence |
+| review | `/ask-review` | optional third-party model cross-check (check + fix); it leaves no state behind |
+| accept | `/ask-uat` | cluster pending change records into acceptance items, verify them on the page, tick them off |
+
+Rules that are easy to break:
+
+- Change records live in `.agents/implementations/`; new ones carry the minute in the name (`YYYY-MM-DD_HHMM_slug.md`) and repeat it in the first line (`# YYYY-MM-DDTHH:MM±HH:MM — title`).
+- The acceptance ledger is `.agents/uat/ledger.jsonl`, append-only, committed to git, and belongs to the main checkout. Never edit it by hand: the tools and the page write it.
+- Acceptance items are created by clustering on the UAT side, never by an implementation session.
+- Specs go in `specs`, memory in `.agents/memory/`, evidence in `.agents/implementations/`.
+
+<!-- ask-init:end workflow -->
