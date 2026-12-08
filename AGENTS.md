@@ -159,6 +159,8 @@ push tag（发版动作）→ 轮询 npm 与 provenance，未确认则退出非�
 - editor job：install → build foundation → editor typecheck/test/build → 校验版本 → 校验目标 foundation 版本已在 npm → `pnpm pack` → 发布
 - 发布命令：`npm publish <tarball> --provenance --access public`（pnpm 负责把 `workspace:^` 改写成实际版本，npm 负责 OIDC 与 provenance）
 - 重跑恢复：已在 npm 上的版本自动跳过，所以「foundation 成功、主包失败」可由 Actions 里 Re-run 或 Run workflow（ref 选同一 tag）补完
+- **trusted publisher 是每个包名各一份的前置条件**：某包首次改用 OIDC 发布前，必须先在 npmjs.com 该包 Settings → Trusted publisher 配好（Organization/Repository/Workflow filename `publish.yml`/Environment name 必须逐字符是 **`npm`**/勾 `npm publish`）。缺配置时 `npm publish --provenance` 的表现是 `E404 Not Found - PUT https://registry.npmjs.org/@scope%2fname`——npm 用 404 掩盖授权失败，别当成「包不存在」去查错方向。这一步只能网页交互式 2FA 做：开了 bypass-2FA 的 granular token 被禁做治理类写操作，`npm trust github` 必 403，不是参数问题
+- 发布成功后 registry 还有几分钟处理延迟（日志 `Your package is being processed...`），期间 `npm view` 仍报 404；发版脚本轮询超时先看 Actions 里有没有 `+ @scope/name@X.Y.Z`，有就不是失败
 
 ### 应急与回滚
 
