@@ -632,4 +632,42 @@ describe("值边界（maxlength）与布局 API", () => {
 		expect(() => editor.refreshLayout()).not.toThrow();
 		editor.refreshLayout();
 	});
+
+	it("构造时的初始 value 也受 maxlength 约束", () => {
+		const { editor } = mountLimited(4, "123456");
+		expect(editor.getValue()).toBe("1234");
+		expect(editor.textarea.value).toBe("1234");
+		editor.destroy();
+	});
+
+	it("update({value}) 取消旧输入未落栈的快照", () => {
+		vi.useFakeTimers();
+		try {
+			const el = document.createElement("div");
+			document.body.appendChild(el);
+			const editor = createPdEditor(el, { value: "a" });
+			const input = (next: string) => {
+				editor.textarea.value = next;
+				editor.textarea.setSelectionRange(next.length, next.length);
+				editor.textarea.dispatchEvent(new Event("input", { bubbles: true }));
+			};
+			input("ab");
+			editor.update({ value: "PROGRAM" });
+			vi.advanceTimersByTime(1000);
+			input("NEW");
+			vi.advanceTimersByTime(1000);
+			editor.textarea.dispatchEvent(
+				new KeyboardEvent("keydown", {
+					key: "z",
+					ctrlKey: true,
+					cancelable: true,
+				}),
+			);
+			// 不得回到 PROGRAM 之前的 ab；那是已取消的旧快照。
+			expect(editor.getValue()).toBe("PROGRAM");
+			editor.destroy();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

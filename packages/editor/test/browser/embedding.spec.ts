@@ -183,6 +183,19 @@ test("内滚状态下高亮层与输入层滚动同步", async ({ page }) => {
 	expect(Math.abs(synced.textarea - synced.highlight)).toBeLessThanOrEqual(1);
 });
 
+test("getContentHeight 在内滚短内容时也先刷新再测量", async ({ page }) => {
+	const probe = await mountProbe(page, {
+		value: Array.from({ length: 20 }, (_, i) => `k${i}: v`).join("\n"),
+		css: "max-height:100px",
+	});
+	const measured = await probe.evaluate((el) => {
+		(el as unknown as { value: string }).value = "a: 1";
+		// 不调用 refreshLayout，也不等下一帧：公开 API 自己负责同步重判。
+		return (el as unknown as { getContentHeight(): number }).getContentHeight();
+	});
+	expect(measured).toBeLessThan(40);
+});
+
 test("placeholder 颜色变量与透明度变量各自生效", async ({ page }) => {
 	const probe = await mountProbe(page, {
 		value: "",

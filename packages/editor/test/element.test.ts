@@ -250,4 +250,24 @@ describe("<pd-editor> 受控回写与 styles", () => {
 		el.value = "123456";
 		expect(el.value).toBe("1234");
 	});
+
+	it("maxlength 截断后，表单值与元素值一致（含挂载前初始值）", () => {
+		const setFormValue = vi.fn();
+		const attach = vi
+			.spyOn(HTMLElement.prototype, "attachInternals")
+			.mockReturnValue({ setFormValue } as unknown as ElementInternals);
+		try {
+			const el = new Ctor();
+			el.setAttribute("maxlength", "4");
+			el.setAttribute("value", "123456");
+			document.body.appendChild(el);
+			expect(el.value).toBe("1234");
+			expect(setFormValue).toHaveBeenLastCalledWith("1234");
+			el.value = "abcdef";
+			expect(el.value).toBe("abcd");
+			expect(setFormValue).toHaveBeenLastCalledWith("abcd");
+		} finally {
+			attach.mockRestore();
+		}
+	});
 });

@@ -113,6 +113,12 @@ export function normalizeEol(s: string): string {
 	return s.replace(/\r\n?/g, "\n");
 }
 
+/** 文本长度边界；选区由调用方按截断后的长度另行夹取。 */
+function clampValue(value: string, maxLength: number | undefined): string {
+	if (maxLength === undefined || maxLength < 0 || value.length <= maxLength) return value;
+	return value.slice(0, maxLength);
+}
+
 /**
  * 写入可信 HTML（高亮层专用）。内置高亮器已转义全部用户文本；
  * BYO highlighter 的返回值由调用方担保。用 Range 解析而非 innerHTML 赋值，
@@ -281,7 +287,8 @@ export function createCoreEditor(
 ): PdEditorInstance {
 	let opts: PdEditorOptions = { ...options };
 	let lang: EditorLang = opts.language ?? "pd";
-	let value = normalizeEol(opts.value ?? "");
+	// 初始值也必须过长度边界：原生 maxlength 不会截断程序写入的 value。
+	let value = clampValue(normalizeEol(opts.value ?? ""), opts.maxLength);
 	let committedValue = value;
 	let destroyed = false;
 	let composing = false;
@@ -390,8 +397,8 @@ export function createCoreEditor(
 	/**
 	 * 内容高度（含内部 padding）。
 	 *
-	 * `pre.scrollHeight` 在两种模式下都是内容总高，所以内滚状态也能拿到真实高度，
-	 * 不会被 root 的临时高度骗到。按盒模型语义返回值以 px 为单位、无四舍五入。
+	 * 调用方在读取前已经通过 updateLayout 重判模式；这样即使刚从内滚退出，
+	 * 返回的也是内容高度而不是旧的可见高度。按盒模型语义返回 px，无四舍五入。
 	 */
 	function contentHeight(): number {
 		// 躲开 `display:none` 的容器：scrollHeight 此时为 0，不能当真。
@@ -427,14 +434,12 @@ export function createCoreEditor(
 	 * 否则“2000 字上限”会随入口不同而不同。
 	 */
 	const bounded = (next: string, selStart: number, selEnd: number) => {
-		const limit = opts.maxLength;
-		if (limit === undefined || limit < 0 || next.length <= limit) {
-			return { value: next, selStart, selEnd };
-		}
+		const boundedValue = clampValue(next, opts.maxLength);
+		if (boundedValue === next) return { value: next, selStart, selEnd };
 		return {
-			value: next.slice(0, limit),
-			selStart: Math.max(0, Math.min(selStart, limit)),
-			selEnd: Math.max(0, Math.min(selEnd, limit)),
+			value: boundedValue,
+			selStart: Math.max(0, Math.min(selStart, boundedValue.length)),
+			selEnd: Math.max(0, Math.min(selEnd, boundedValue.length)),
 		};
 	};
 
@@ -822,6 +827,9 @@ export function createCoreEditor(
 				}
 			}
 			if (next.value !== undefined) {
+				// 与 setValue 一致： programmatic 回填要取消旧输入尚未落栈的快照，
+				// 否则它会在回填之后重新入栈，undo 又回到回填前的值。
+				debouncedCommit.cancel();
 				value = bounded(normalizeEol(next.value), 0, 0).value;
 				committedValue = value;
 				ta.value = value;
@@ -851,6 +859,9 @@ export function createCoreEditor(
 			updateLayout();
 		},
 		getContentHeight() {
+			// 内滚且内容已变短时，pre 的 scrollHeight 可能仍被可见高度夹住。
+			// 先同步重判模式，保证调用方直接读这个方法也得到真实内容高度。
+			updateLayout();
 			return contentHeight();
 		},
 		focus() {

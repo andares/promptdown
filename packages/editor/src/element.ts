@@ -372,6 +372,8 @@ export function definePdEditor(
 				onValueChange: (v) => this._handleValueChange(v),
 			};
 			this._editor = createCoreEditor(container, options, pdHighlighter);
+			// 以核心规范化/截断后的值为准同步表单（初始 maxlength 也走这条路径）。
+			this._value = this._editor.getValue();
 			this._editor.textarea.addEventListener("focus", this._onFocus);
 			this._editor.textarea.addEventListener("blur", this._onBlur);
 			this._focusValue = this._value;
@@ -448,6 +450,8 @@ export function definePdEditor(
 				// 值相等但 DOM 落后（例如组合期刚结束）：修 DOM，不动历史/光标。
 				editor.textarea.value = next;
 			}
+			// 核心可能按 maxlength 截断；表单与内部状态都必须使用最终生效值。
+			this._value = editor.getValue();
 			this._syncFormValue();
 		}
 		getValue(): string {
