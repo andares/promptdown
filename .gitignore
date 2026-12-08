@@ -24,3 +24,7 @@ perf/generated/
 
 # demo 预构建产物（packages/editor/demo-dist/）
 demo-dist/
+
+# Playwright 运行产物（真实浏览器回归）
+test-results/
+playwright-report/

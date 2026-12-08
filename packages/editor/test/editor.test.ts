@@ -534,3 +534,102 @@ describe("低 UI / 可嵌入契约", () => {
 		expect(el.querySelector(".pd-root")).toBeNull();
 	});
 });
+
+describe("值边界（maxlength）与布局 API", () => {
+	/** 挂载一个带长度上限的实例 */
+	function mountLimited(maxLength: number, value = "12345") {
+		const el = document.createElement("div");
+		document.body.appendChild(el);
+		const editor = createPdEditor(el, { value, maxLength });
+		return { el, editor };
+	}
+
+	it("Enter 续行不能突破上限，且仍吃掉这次按键", () => {
+		const { editor } = mountLimited(5);
+		editor.setSelection(5);
+		const enter = new KeyboardEvent("keydown", { key: "Enter", cancelable: true });
+		editor.textarea.dispatchEvent(enter);
+		expect(enter.defaultPrevented).toBe(true);
+		expect(editor.getValue()).toBe("12345");
+		expect(editor.textarea.value).toBe("12345");
+		editor.destroy();
+	});
+
+	it("Tab 缩进不突破上限", () => {
+		const { editor } = mountLimited(5, "a");
+		editor.setSelection(0, 1);
+		const tab = new KeyboardEvent("keydown", { key: "Tab", cancelable: true });
+		editor.textarea.dispatchEvent(tab);
+		expect(editor.getValue().length).toBeLessThanOrEqual(5);
+		editor.destroy();
+	});
+
+	it("setValue / update({value}) / insertText 都受同一上限约束", () => {
+		const { editor } = mountLimited(5);
+		editor.setValue("abcdefgh");
+		expect(editor.getValue()).toBe("abcde");
+		editor.update({ value: "0123456789" });
+		expect(editor.getValue()).toBe("01234");
+		editor.insertText("zz");
+		expect(editor.getValue()).toBe("01234");
+		editor.destroy();
+	});
+
+	it("正常输入仍逐字提交（长度限制不误伤常规路径）", () => {
+		const { editor } = mountLimited(10, "");
+		const ta = editor.textarea;
+		ta.value = "ab";
+		ta.setSelectionRange(2, 2);
+		ta.dispatchEvent(new Event("input", { bubbles: true }));
+		expect(editor.getValue()).toBe("ab");
+		editor.destroy();
+	});
+
+	it("粘贴（一次性 input）超过上限时截断并修正框内值", () => {
+		const { editor } = mountLimited(5, "");
+		const ta = editor.textarea;
+		ta.value = "abcdefgh";
+		ta.setSelectionRange(8, 8);
+		ta.dispatchEvent(new Event("input", { bubbles: true }));
+		expect(editor.getValue()).toBe("abcde");
+		expect(ta.value).toBe("abcde");
+		// 光标跟随截断后的值，不是 8
+		expect(ta.selectionStart).toBe(5);
+		editor.destroy();
+	});
+
+	it("组合输入期不截断，选字提交后才受上限约束", () => {
+		const { editor } = mountLimited(5, "");
+		const ta = editor.textarea;
+		ta.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+		ta.value = "abcdefgh"; // 拼音/候选中间态
+		const composingInput = new Event("input", { bubbles: true });
+		Object.defineProperty(composingInput, "isComposing", { value: true });
+		ta.dispatchEvent(composingInput);
+		// 组合中不截断（否则会打断输入法）
+		expect(editor.getValue()).toBe("abcdefgh");
+		ta.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+		ta.value = "abcde";
+		ta.setSelectionRange(5, 5);
+		ta.dispatchEvent(new Event("input", { bubbles: true }));
+		expect(editor.getValue()).toBe("abcde");
+		editor.destroy();
+	});
+
+	it("refreshLayout / getContentHeight 是同步、可重复调用的公开 API", () => {
+		const { editor } = mountLimited(100, "a: 1\nb: 2");
+		expect(() => editor.refreshLayout()).not.toThrow();
+		const first = editor.getContentHeight();
+		expect(typeof first).toBe("number");
+		expect(first).toBeGreaterThanOrEqual(0);
+		expect(editor.getContentHeight()).toBe(first);
+		editor.destroy();
+	});
+
+	it("destroy 后再调布局 API 不抛错", () => {
+		const { editor } = mountLimited(10);
+		editor.destroy();
+		expect(() => editor.refreshLayout()).not.toThrow();
+		editor.refreshLayout();
+	});
+});

@@ -144,8 +144,9 @@ pd-editor {
 | 宿主布局 | 行为 |
 | --- | --- |
 | 不给高度 | **auto-grow**：内容多高，编辑器多高 |
-| `height: 200px` / `height: 100%`（父级有确定高度） | **内滚模式**：textarea 滚动，高亮层/行号层同步 `scrollTop` |
-| `max-height: 200px` | 先 auto-grow，到上限后内滚 |
+| `height: 200px` / `height: 100%`（父级有确定高度） | **填满可用区**；内容超过时内滚，高亮层/行号层同步 `scrollTop` |
+| `max-height: 200px` | 先 auto-grow，到上限后内滚；**内容变短会自行收回** |
+| 宿主手动 resize（`resize: vertical`） | 内部输入区跟随宿主高度，不需要监听器 |
 
 固定高度示例：
 
@@ -154,7 +155,18 @@ pd-editor {
 .chat-sidebar pd-editor { height: 100%; }
 ```
 
-> 元素默认 `height: auto`（不主动填满父级），这样在聊天框里不会被拉伸。要填满一个已知高度的容器，显式给它 `height: 100%`。
+> 元素默认 `height: auto`（不主动撑高父级）。宿主给定确定高度时，组件会自己铺满——短内容不会只占第一行、留下点不进去的空白。
+
+需要“先测内容、再给上限”（聊天框常见的 1 行起步 → 长高 → 封顶）时，宿主把自己的高度切回 `auto`，调 `refreshLayout()` 然后读 `getContentHeight()`：
+
+```ts
+host.style.height = "auto";
+el.refreshLayout();
+const wanted = Math.min(el.getContentHeight() + border, cap);
+host.style.height = `${wanted}px`;
+```
+
+两个方法都是同步的，且不影响用户的光标/撤销栈；正常输入由 rAF 合并判定高度，不必每键调用。
 
 ### 排版不变量（不可破坏）
 
@@ -205,6 +217,10 @@ interface PdEditorInstance {
   setDisabled(v: boolean): void;
   setLineNumbers(v: boolean): void;
   update(options: Partial<PdEditorOptions>): void;
+  /** 立即重算高度模式（宿主切换 height/max-height 之后用） */
+  refreshLayout(): void;
+  /** 内容高度：含内部 padding，不含宿主 border；内滚时返回内容总高 */
+  getContentHeight(): number;
   focus(): void;
   blur(): void;
   undo(): void;
@@ -248,14 +264,19 @@ interface PdEditorInstance {
 ></pd-editor>
 ```
 
-**属性 / property**：`value`、`language`、`placeholder`、`readOnly`、`disabled`、`lineNumbers`、`indentUnit`、`tabBehavior`、`maxLength`、`name`、`highlight`。
+**属性 / property**：`value`、`language`、`placeholder`、`readOnly`、`disabled`、`lineNumbers`、`indentUnit`、`tabBehavior`、`maxLength`、`name`、`highlight`、`styles。
+
+> 支持矩阵：`styles`、`highlight`、`historyLimit`、`historyDebounce`、`highlightThreshold`、`ariaLabel` 等**对象/函数类选项只在工厂层完整可用**；元素与 React 包装只转发上面的 property 列表（`styles` 已可用，其余工厂专属项没有 property）。需要它们时用 `createPdEditor`。
 
 ```ts
 const el = document.querySelector("pd-editor");
-el.value = "任务: x";          // 程序化设置（重置历史）
+el.value = "任务: x";          // 程序化设置（重置历史；同值不写回）
+el.styles = { padding: "10px 12px" }; // 排版样式与工厂 styles 同义
 el.highlight = prismHighlighter; // 注入 Prism 高亮
 el.insertText("...");
 el.undo();
+el.refreshLayout();          // 宿主改过 height/max-height 之后
+el.getContentHeight();       // 内容高度（含内部 padding）
 ```
 
 **事件**（均 `bubbles` + `composed`）：
@@ -286,6 +307,7 @@ el.undo();
 | `--pd-color` / `--pd-background` | 前景/背景 |
 | `--pd-caret-color` | 光标 |
 | `--pd-placeholder-opacity` | 占位符透明度（默认 0.5） |
+| `--pd-placeholder-color` | 占位符颜色（默认 `inherit`；要精确复刻原生 placeholder 时配上透明度） |
 | `--pd-gutter-color` / `--pd-gutter-opacity` | 行号 |
 | `--pd-token-key` / `--pd-token-punct` / `--pd-token-item` / `--pd-token-section` / `--pd-token-sep` / `--pd-token-ref` / `--pd-token-code` / `--pd-token-fence` | pd token |
 | `--pd-token-comment` / `--pd-token-string` / `--pd-token-keyword` / `--pd-token-number` / `--pd-token-property` / `--pd-token-punctuation` | Prism token（by 常用类） |
@@ -329,7 +351,7 @@ pd-editor.dark {
 
 ## 排版性能
 
-- 输入热路径不做强制布局读取（高度/滚动同步交给 `ResizeObserver`、`scroll` 事件与程序化操作）。
+- 输入热路径**不做同步布局读取**（不阻塞输入）；内容变化后由 `requestAnimationFrame` 合并一次高度判定，`ResizeObserver` 负责宿主尺寸变化。
 - 2000 行 / 31k 字符的 pd 文档，单次输入渲染约 **10–13 ms**（Chromium，本机）；输入框场景通常远小于此。
 - 超过 `highlightThreshold`（默认 10 万字符）自动降级为纯文本渲染，避免每键全量 tokenize。
 - 行号是可选层；开启后会多一层透明文本以保持软换行高度（仅在需要时付费）。
@@ -364,8 +386,11 @@ import "@andares/pdeditor/element/auto";
 ```jsx
 // Solid
 import "@andares/pdeditor/element/auto";
+// 受控：元素 setValue 对同值回写是 no-op，不会把光标推到末尾或清空撤销历史
 <pd-editor ref={el} prop:value={value()} on:pd-input={(e) => setValue(e.detail.value)} />
 ```
+
+> Solid 的 `prop:value` 每次 signal 变化都会赋值；元素会把规范化后的值相比，相同就只同步元素状态，所以不必在宿主写 `if (el.value !== v)` 这种绕行。保存/发请求前建议直读 `el.value`，避开中文组合输入尚未回显 signal 的窗口。
 
 ```vue
 <!-- Vue 3：需要把 pd-editor 标记为自定义元素 -->
@@ -388,6 +413,12 @@ import "@andares/pdeditor/element/auto";
 ## 浏览器支持
 
 - 现代 evergreen：Chrome/Edge、Firefox、Safari。
+- 几何与键盘契约由**真实浏览器回归**兼护（Chromium / Firefox / WebKit 三个 project）：
+  ```bash
+  pnpm --filter @andares/pdeditor test:browser
+  ```
+  该命令会先重建单文件 demo 再跑；缺浏览器二进制时直接报错给安装命令，不会静默跳过。
+  Linux 上 WebKit 还需系统库（`pnpm exec playwright install-deps webkit`）；没装时该 project 会在启动阶段失败并报缺什么，不会把“没跑”记成“通过”。
 - `color-mix`：Chrome 111+ / Firefox 113+ / Safari 16.2+（不支持时退回透明度，不影响功能）。
 - `scrollbar-gutter`：Chrome 94+ / Firefox 97+ / Safari 18.2+（旧 Safari 在出现滚动条时可能有 ~15px 换行差异，可用 overlay 滚动条或固定宽度规避）。
 - `adoptedStyleSheets` 不可用时退回 `<style>`；`ElementInternals` 不可用时表单关联自动降级。

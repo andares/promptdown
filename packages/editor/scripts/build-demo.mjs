@@ -46,7 +46,11 @@ if (!output) {
 const js = output.text.replace(/<\/script/gi, "<\\/script");
 
 const banner = "<!-- 由 scripts/build-demo.mjs 生成：单文件 demo（file:// 双击可用） -->\n";
-const standalone = banner + html.replace("</body>", `<script>${js}</script>\n</body>`);
+// 用 replacer **函数**而不是替换字符串：替换串里的 `$&`/`$'`/`` $` `` 会被当成
+// 替换模式展开，而压缩后的 IIFE 里真会出现在 `$` 标识符后跟 `&&` 的代码
+// （例：`u===$&&!x`）——那样内联脚本会被注入半段 HTML 直接语法错误。
+const standalone =
+	banner + html.replace("</body>", () => `<script>${js}</script>\n</body>`);
 
 mkdirSync(OUT_DIR, { recursive: true });
 writeFileSync(OUT_HTML, standalone);

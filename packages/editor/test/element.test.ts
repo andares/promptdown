@@ -4,7 +4,7 @@ import { definePdEditor, type PdEditorElement } from "../src/element";
 const Ctor = definePdEditor("pd-editor-test");
 if (!Ctor) throw new Error("definePdEditor 在 jsdom 下应返回构造器");
 
-function mount(tag = "pd-editor-test"): PdEditorElement {
+function mount(): PdEditorElement {
 	const el = new Ctor();
 	document.body.appendChild(el);
 	return el;
@@ -162,5 +162,92 @@ describe("<pd-editor> 自定义元素", () => {
 		document.body.appendChild(el);
 		expect(el.editor).not.toBeNull();
 		expect(el.value).toBe("keep: me");
+	});
+});
+
+describe("<pd-editor> 受控回写与 styles", () => {
+	beforeEach(() => {
+		document.body.innerHTML = "";
+	});
+
+	it("同值回写不移动光标", () => {
+		const el = mount();
+		el.value = "hello";
+		const ta = el.textarea!;
+		ta.focus();
+		el.setSelection(2, 2);
+		el.value = "hello"; // 受控框架的同值回显
+		expect(el.getSelection()).toEqual({ start: 2, end: 2 });
+	});
+
+	it("同值回写不清空撤销历史", () => {
+		vi.useFakeTimers();
+		try {
+			const el = mount();
+			el.value = "hello";
+			const ta = el.textarea!;
+			ta.value = "hello!";
+			ta.setSelectionRange(6, 6);
+			ta.dispatchEvent(new Event("input", { bubbles: true }));
+			vi.advanceTimersByTime(1000); // 防抖落栈
+			el.value = "hello!"; // 回显
+			el.undo();
+			expect(el.value).toBe("hello");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("setValue(v, {resetHistory:false}) 保留撤销栈", () => {
+		vi.useFakeTimers();
+		try {
+			const el = mount();
+			el.value = "before";
+			const ta = el.textarea!;
+			ta.value = "before!";
+			ta.dispatchEvent(new Event("input", { bubbles: true }));
+			vi.advanceTimersByTime(1000);
+			el.setValue("from host", { resetHistory: false });
+			expect(el.value).toBe("from host");
+			el.undo();
+			expect(el.value).toBe("before");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("CRLF 同值也算同值（不触发写回）", () => {
+		const el = mount();
+		el.value = "a\nb";
+		el.setSelection(1, 1);
+		el.value = "a\r\nb";
+		expect(el.getSelection()).toEqual({ start: 1, end: 1 });
+		expect(el.value).toBe("a\nb");
+	});
+
+	it("styles property 透传到覆盖层，并可重复更新", () => {
+		const el = mount();
+		el.styles = { padding: "10px 12px", fontSize: "13px" };
+		expect(el.editor!.textarea.style.padding).toBe("10px 12px");
+		expect(el.editor!.pre.style.padding).toBe("10px 12px");
+		expect(el.editor!.root.style.fontSize).toBe("13px");
+		el.styles = { padding: "4px" };
+		expect(el.editor!.textarea.style.padding).toBe("4px");
+		// 移除 fontSize 后回落到基础层的 CSS 变量默认值，而不是残留旧值
+		expect(el.editor!.root.style.fontSize).toBe("var(--pd-font-size,inherit)");
+	});
+
+	it("refreshLayout / getContentHeight 透传到元素层", () => {
+		const el = mount();
+		el.value = "a: 1\nb: 2";
+		expect(() => el.refreshLayout()).not.toThrow();
+		expect(el.getContentHeight()).toBeGreaterThanOrEqual(0);
+	});
+
+	it("maxlength 对元素程序化写入同样生效", () => {
+		const el = mount();
+		el.maxLength = 4;
+		el.value = "123456";
+		expect(el.value).toBe("1234");
 	});
 });

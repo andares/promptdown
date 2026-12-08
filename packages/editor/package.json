@@ -47,6 +47,7 @@
     "build": "vite build && vite build --config vite.pd.config.ts && vite build --config vite.element.config.ts && vite build --config vite.element-auto.config.ts && vite build --config vite.react.config.ts && tsc --emitDeclarationOnly",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:browser": "pnpm run build:demo && playwright test",
     "dev": "vite demo",
     "build:demo": "node scripts/build-demo.mjs",
     "build:editor": "pnpm build && pnpm build:demo"
@@ -64,6 +65,7 @@
   },
   "devDependencies": {
     "@andares/pdfoundation": "workspace:^",
+    "@playwright/test": "^1.65.2",
     "@types/prismjs": "^1.26.6",
     "@types/react": "^18.3.31",
     "@types/react-dom": "^18.3.7",

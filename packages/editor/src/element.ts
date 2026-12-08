@@ -2,6 +2,7 @@
 import {
 	createCoreEditor,
 	escapeHtml,
+	normalizeEol,
 	type EditorLang,
 	type PdEditorInstance,
 	type PdEditorOptions,
@@ -27,11 +28,16 @@ export interface PdEditorElement extends HTMLElement {
 	tabBehavior: TabBehavior;
 	maxLength: number;
 	name: string;
+	/**
+	 * 排版/几何样式（与工厂 `styles` 同义）。对象不能用 HTML attribute 表达，
+	 * 只能以 property 赋值；React 包装同名 prop 转发到这里。
+	 */
+	styles: Record<string, string> | null;
 	/** BYO 高亮器；null = 回到内置 pd-only 管线 */
 	highlight: PdHighlighter | null;
 	readonly editor: PdEditorInstance | null;
 	readonly textarea: HTMLTextAreaElement | null;
-	setValue(value: string): void;
+	setValue(value: string, options?: { resetHistory?: boolean }): void;
 	getValue(): string;
 	setLanguage(lang: string): void;
 	insertText(text: string): void;
@@ -39,6 +45,10 @@ export interface PdEditorElement extends HTMLElement {
 	setSelection(start: number, end?: number): void;
 	undo(): void;
 	redo(): void;
+	/** 立即重算高度模式（host 切换 height/max-height 之后用） */
+	refreshLayout(): void;
+	/** 内容高度（含内部 padding，不含宿主 border） */
+	getContentHeight(): number;
 }
 
 export type PdEditorElementConstructor = new () => PdEditorElement;
@@ -198,6 +208,7 @@ export function definePdEditor(
 		private _value = "";
 		private _defaultValue: string | null = null;
 		private _highlight: PdHighlighter | null = null;
+		private _styles: Record<string, string> | null = null;
 		private _formDisabled = false;
 		private _focusValue = "";
 
@@ -218,10 +229,7 @@ export function definePdEditor(
 			return this._editor ? this._editor.getValue() : this._value;
 		}
 		set value(next: string) {
-			const v = next == null ? "" : String(next);
-			this._value = v;
-			this._editor?.setValue(v);
-			this._syncFormValue();
+			this.setValue(next);
 		}
 
 		get language(): string {
@@ -300,6 +308,14 @@ export function definePdEditor(
 			this._syncOptions();
 		}
 
+		get styles(): Record<string, string> | null {
+			return this._styles;
+		}
+		set styles(next: Record<string, string> | null) {
+			this._styles = next && typeof next === "object" ? next : null;
+			this._syncOptions();
+		}
+
 		get editor(): PdEditorInstance | null {
 			return this._editor;
 		}
@@ -346,6 +362,7 @@ export function definePdEditor(
 				indentUnit: this.indentUnit,
 				tabBehavior: this.tabBehavior,
 				maxLength: this.maxLength,
+				styles: this._styles ?? undefined,
 				spellcheck: this.getAttribute("spellcheck") === "true",
 				dir: this.getAttribute("dir") ?? "",
 				ariaLabel: this.getAttribute("aria-label") ?? undefined,
@@ -382,9 +399,9 @@ export function definePdEditor(
 		): void {
 			if (oldValue === newValue) return;
 			if (name === "value") {
-				this._value = newValue ?? "";
-				this._editor?.setValue(this._value);
-				this._syncFormValue();
+				// 走 setValue：同值 attribute 回写同样不能穿到核心
+				// （否则框架每次重渲染都会把光标推到末尾、清空撤销）。
+				this.setValue(newValue ?? "");
 				return;
 			}
 			if (name === "shadow") return; // 模式在 connectedCallback 时固定
@@ -408,8 +425,30 @@ export function definePdEditor(
 		}
 
 		// ---- 公共方法 ----
-		setValue(v: string): void {
-			this.value = v;
+		/**
+		 * 设置值。
+		 *
+		 * **同值不写回**：受控框架（Solid 的 `prop:value`、React 的 `value`）每次
+		 * `pd-input` 都会把 signal 里的同值回气到元素；若直接落到核心 `setValue`，
+		 * 光标会被推到末尾、撤销历史每键清空。规范化后比较字符串，相等就只同步
+		 * 元素/表单状态。
+		 */
+		setValue(v: string, options?: { resetHistory?: boolean }): void {
+			const next = normalizeEol(v == null ? "" : String(v));
+			this._value = next;
+			const editor = this._editor;
+			if (!editor) {
+				this._syncFormValue();
+				return;
+			}
+			// 核心值可能因 `maxlength` 已经截断，所以两边都比规范化结果。
+			if (normalizeEol(editor.getValue()) !== next) {
+				editor.setValue(next, options);
+			} else if (editor.textarea.value !== next) {
+				// 值相等但 DOM 落后（例如组合期刚结束）：修 DOM，不动历史/光标。
+				editor.textarea.value = next;
+			}
+			this._syncFormValue();
 		}
 		getValue(): string {
 			return this.value;
@@ -432,6 +471,12 @@ export function definePdEditor(
 		redo(): void {
 			this._editor?.redo();
 		}
+		refreshLayout(): void {
+			this._editor?.refreshLayout();
+		}
+		getContentHeight(): number {
+			return this._editor?.getContentHeight() ?? 0;
+		}
 		focus(): void {
 			this._editor?.focus();
 		}
@@ -453,6 +498,7 @@ export function definePdEditor(
 				"maxLength",
 				"name",
 				"highlight",
+				"styles",
 			] as const;
 			for (const prop of props) {
 				if (Object.prototype.hasOwnProperty.call(this, prop)) {
@@ -476,6 +522,7 @@ export function definePdEditor(
 				indentUnit: this.indentUnit,
 				tabBehavior: this.tabBehavior,
 				maxLength: this.maxLength,
+				styles: this._styles ?? undefined,
 				spellcheck: this.getAttribute("spellcheck") === "true",
 				dir: this.getAttribute("dir") ?? "",
 				ariaLabel: this.getAttribute("aria-label") ?? undefined,

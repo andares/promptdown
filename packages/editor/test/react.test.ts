@@ -75,4 +75,30 @@ describe("React 包装", () => {
 		expect(el.textarea!.readOnly).toBe(true);
 		await act(async () => root.unmount());
 	});
+
+	it("受控同值回显不移动光标（layout effect 重跑也不动）", async () => {
+		const { container, root, mount, initial } = renderEditor({ value: "hello" });
+		await initial;
+		const el = container.querySelector("pd-editor") as PdEditorElement;
+		const ta = el.textarea!;
+		ta.focus();
+		el.setSelection(2, 2);
+		// placeholder 变化会让 layout effect 重跑，value 仍是同值
+		await mount({ value: "hello", placeholder: "p" });
+		expect(ta.selectionStart).toBe(2);
+		expect(ta.selectionEnd).toBe(2);
+		await act(async () => root.unmount());
+	});
+
+	it("styles prop 转发到元素并应用到覆盖层", async () => {
+		const { container, root, initial } = renderEditor({
+			styles: { padding: "10px 12px", fontSize: "13px" },
+		});
+		await initial;
+		const el = container.querySelector("pd-editor") as PdEditorElement;
+		expect(el.styles).toEqual({ padding: "10px 12px", fontSize: "13px" });
+		expect(el.textarea!.style.padding).toBe("10px 12px");
+		expect(el.editor!.root.style.fontSize).toBe("13px");
+		await act(async () => root.unmount());
+	});
 });

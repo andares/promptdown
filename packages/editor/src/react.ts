@@ -40,6 +40,8 @@ export interface PdEditorProps
 	indentUnit?: string;
 	tabBehavior?: "indent" | "focus";
 	maxLength?: number;
+	/** 排版/几何样式（与工厂 `styles` 同义）；不接受函数等不可序列化值 */
+	styles?: Record<string, string>;
 	/** BYO 高亮器（例如主入口导出的 prismHighlighter）；不传则 pd-only */
 	highlight?: PdHighlighter | null;
 	onValueChange?: (value: string) => void;
@@ -67,6 +69,7 @@ export const PdEditor = forwardRef<PdEditorElement, PdEditorProps>(
 			indentUnit,
 			tabBehavior,
 			maxLength,
+			styles,
 			highlight,
 			onValueChange,
 			onReady,
@@ -94,8 +97,9 @@ export const PdEditor = forwardRef<PdEditorElement, PdEditorProps>(
 				initialRef.current = false;
 				const initial = value ?? defaultValue;
 				if (initial !== undefined && el.value !== initial) el.value = initial;
-			} else if (value !== undefined && el.value !== value) {
-				// 受控回写：只在宿主 value 与 DOM 当前值不同时写，避免打断输入/撤销
+			} else if (value !== undefined) {
+				// 受控回写：同值判断交给元素的 setValue（规范化后比较），
+				// 这里不要在包装层重复推断值是否相等。
 				el.value = value;
 			}
 			if (language !== undefined && el.language !== language)
@@ -109,6 +113,7 @@ export const PdEditor = forwardRef<PdEditorElement, PdEditorProps>(
 				el.indentUnit = indentUnit;
 			if (tabBehavior !== undefined) el.tabBehavior = tabBehavior;
 			if (maxLength !== undefined) el.maxLength = maxLength;
+			if (styles !== undefined) el.styles = styles;
 			if (highlight !== undefined) el.highlight = highlight;
 		}, [
 			value,
@@ -121,6 +126,7 @@ export const PdEditor = forwardRef<PdEditorElement, PdEditorProps>(
 			indentUnit,
 			tabBehavior,
 			maxLength,
+			styles,
 			highlight,
 		]);
 

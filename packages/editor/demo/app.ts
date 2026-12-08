@@ -166,10 +166,13 @@ export function mountDemo(root: ParentNode = document): void {
 		const report = await runSelfTest();
 		if (selftestOut) selftestOut.textContent = report;
 	});
+	// 浏览器回归（Playwright）复用同一份几何自检，避免演示与测试各写一套断言。
+	(globalThis as unknown as { __pdSelfTest?: () => Promise<string> }).__pdSelfTest =
+		runSelfTest;
 }
 
 /** 真实浏览器里的几何/行为自检（不依赖测试框架；file:// 下也可运行） */
-async function runSelfTest(): Promise<string> {
+export async function runSelfTest(): Promise<string> {
 	const results: string[] = [];
 	const check = (label: string, ok: boolean, detail = "") => {
 		results.push(`${ok ? "✓" : "✗"} ${label}${detail ? ` — ${detail}` : ""}`);
@@ -245,6 +248,98 @@ async function runSelfTest(): Promise<string> {
 		const numbers = ln.shadowRoot?.querySelectorAll(".pd-lines .pd-ln").length ?? 0;
 		check("行号数量与逻辑行一致", numbers === 40, `${numbers} 个`);
 		check("普通输入框无原生 placeholder 依赖", !ln.textarea?.getAttribute("placeholder"));
+
+		// ── 固定高度：短内容也必须铺满可用区域（下方不能是点不进去的死区）──
+		const shortHost = makeHost("height:100px;overflow:hidden");
+		const short = makeEditor(shortHost, "a: 1");
+		short.style.height = "100%";
+		await frame();
+		check(
+			"固定高度：短内容也铺满输入区",
+			Math.abs((short.textarea?.clientHeight ?? 0) - 100) <= 1,
+			`${short.textarea?.clientHeight}px`,
+		);
+		check(
+			"固定高度：单行内容不会把 textarea 压成一行",
+			(short.textarea?.clientHeight ?? 0) > 60,
+		);
+
+		// ── max-height：删短内容后必须自行收回（RO 只盯尺寸，盯不到内容变短）──
+		const shrinkHost = makeHost("height:auto");
+		const shrink = makeEditor(shrinkHost, SAMPLE_LINES);
+		shrink.style.maxHeight = "100px";
+		await frame();
+		const tall = shrinkHost.clientHeight;
+		shrink.value = "a: 1\nb: 2";
+		await frame();
+		check(
+			"max-height：删短内容后自动收回",
+			tall > 90 && shrinkHost.clientHeight < tall - 10 && shrinkHost.clientHeight <= 100,
+			`${tall}px → ${shrinkHost.clientHeight}px`,
+		);
+
+		// ── 手动拖拽（宿主 height 变化）后输入区跟随 ──
+		const dragHost = makeHost("height:auto");
+		const dragged = makeEditor(dragHost, "a: 1");
+		dragged.style.height = "62px";
+		await frame();
+		const beforeDrag = dragged.textarea?.clientHeight ?? 0;
+		dragged.style.height = "142px";
+		await frame();
+		check(
+			"手动拖拽：输入区跟随宿主高度",
+			Math.abs((dragged.textarea?.clientHeight ?? 0) - 142) <= 1 && beforeDrag < 100,
+			`${beforeDrag}px → ${dragged.textarea?.clientHeight}px`,
+		);
+
+		// ── 受控回写：同值不应把光标推到末尾 ──
+		const stableHost = makeHost("height:auto");
+		const stable = makeEditor(stableHost, "hello");
+		stable.focus();
+		stable.setSelection(2, 2);
+		stable.value = stable.value;
+		check(
+			"同值回写不移动光标",
+			stable.getSelection()?.start === 2,
+			`${stable.getSelection()?.start}`,
+		);
+
+		// ── maxlength：PD Enter 续行不能绕过长度上限 ──
+		const limitedHost = makeHost("height:auto");
+		const limited = makeEditor(limitedHost, "12345", { maxlength: "5" });
+		limited.focus();
+		limited.setSelection(5);
+		limited.textarea?.dispatchEvent(
+			new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+		);
+		check(
+			"maxlength：Enter 续行不突破上限",
+			limited.value === "12345",
+			`${JSON.stringify(limited.value)}`,
+		);
+
+		// ── placeholder 颜色变量 ──
+		const phColorHost = makeHost("height:auto");
+		const phColor = makeEditor(phColorHost, "", { placeholder: "请输…" });
+		phColor.style.setProperty("--pd-placeholder-color", "#757575");
+		await frame();
+		const phColorLayer = phColor.shadowRoot?.querySelector(".pd-placeholder");
+		check(
+			"placeholder 颜色变量生效",
+			!!phColorLayer && getComputedStyle(phColorLayer).color === "rgb(117, 117, 117)",
+			phColorLayer ? getComputedStyle(phColorLayer).color : "",
+		);
+
+		// ── 内容测高：内滚状态也要返回内容总高 ──
+		const measureHost = makeHost("height:auto");
+		const measure = makeEditor(measureHost, SAMPLE_LINES);
+		measure.style.maxHeight = "100px";
+		await frame();
+		check(
+			"getContentHeight 不被高度上限压住",
+			measure.getContentHeight() > 101,
+			`${measure.getContentHeight()}px`,
+		);
 	} finally {
 		for (const host of hosts) host.remove();
 	}

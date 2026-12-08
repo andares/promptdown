@@ -50,6 +50,7 @@
 | `pnpm typecheck` | `tsc --noEmit` 类型检查（只主包；需 foundation 已构建） |
 | `pnpm test` | node:test 跑 `test/*.test.ts`（tsx 执行；只主包） |
 | `pnpm build:all` → `pnpm typecheck:all` → `pnpm test:all` | **三包门禁（顺序固定，与 CI 一致）**：先构建（foundation dist 提供类型与运行时）→ 再类型检查 → 再测试 |
+| `pnpm --filter @andares/pdeditor test:browser` | **真实浏览器回归**（Playwright：Chromium / Firefox / WebKit 三个 project）：固定高度、auto-grow、删短收回、内滚同步、同值回写、Tab/Escape/undo/快捷键。先重建单文件 demo；缺引擎二进制直接失败，不静默跳过 |
 | `pnpm perf` | 性能基准（10 副本样本 2099 行/150 段；`pnpm perf:gen [份数]` 重新生成，产物 `perf/generated/` 不入库） |
 | `pnpm build` | tsc 编译到 `dist/` |
 | `node dist/format-cli.js <file> [-w]` | 格式化 pd 文本（发布后为 `pdformat` 命令） |
@@ -200,11 +201,12 @@ push tag（发版动作）→ 轮询 npm 与 provenance，未确认则退出非�
 **低 UI 提示词输入框**：自研 overlay 引擎（已移除 Yace），三种用法——工厂 `createPdEditor` / 自定义元素 `<pd-editor>` / React `<PdEditor>`。
 
 - **形态**：核心只渲染文本/光标/高亮；**不修改挂载点样式**；字体/字号/颜色默认 inherit，主题全走 CSS 变量；`createPdEditor` API 保持兼容（新增可选键）
-- **引擎**：透明 textarea + 高亮 pre + 可选行号层；`scrollbar-gutter: stable` 保证两层宽度一致；auto-grow（pre 在文档流）↔ 内滚（宿主 `height`/`max-height`）自动切换，`scroll` 事件同步覆盖层；`ResizeObserver` 处理宿主尺寸；输入热路径不做强制布局读取。排版不变量见 editor README
+- **引擎**：透明 textarea + 高亮 pre + 可选行号层；`scrollbar-gutter: stable` 保证两层宽度一致；auto-grow（pre 在文档流）↔ 内滚（宿主 `height`/`max-height`）自动切换，`scroll` 事件同步覆盖层；`ResizeObserver` 盯宿主尺寸，内容变化由 rAF 合并重算高度（内滚下删短会自动收回）；确定高度时内部填满可用区。排版不变量见 editor README
+- **嵌入契约**：`refreshLayout()` / `getContentHeight()`（core 与元素同名）供宿主实现“先测高再封顶”；`styles` 在工厂/元素/React 均可用（padding 由核心统一应用）；`--pd-placeholder-color` 与 opacity 解耦；元素 `setValue(v,{resetHistory})`；**同值回写是 no-op**（受控框架不动光标/撤销），不同值仍按程序化回填
 - **入口**：`.`（全量，含 Prism）/ `./pd`（pd-only）/ `./element`（`<pd-editor>`，不含 Prism）/ `./element/auto`（import 即注册）/ `./react`（React optional peer）。元素默认只带 pd tokenizer；需要 md/json/yaml/xml 时由宿主注入 `highlight`（主入口导出 `prismHighlighter`）
 - **a11y**：覆盖层 `aria-hidden`、label 转发、焦点环、`Tab` 可配（`indent` / `focus`，indent 下 `Escape` 释放下一次 Tab）、placeholder 覆盖层（不依赖原生 placeholder）
 - **语义单源**：pd tokenizer 在组件内（`pd-highlight.ts`），行内判定直接复用 foundation 导出（`splitInlineCode` / `matchKeyValue` / `findKeyValueSeparator`），不再保留副本
-- **发布**：独立 workspace 包 `packages/editor/` → npm `@andares/pdeditor`（vite lib mode：ESM/CJS + d.ts；vitest + jsdom 82 用例）；`foundation` 在 dependencies（external + 自动安装）
+- **发布**：独立 workspace 包 `packages/editor/` → npm `@andares/pdeditor`（vite lib mode：ESM/CJS + d.ts；vitest + jsdom 97 用例；另有 Playwright 三引擎真实浏览器回归 `test:browser`）；`foundation` 在 dependencies（external + 自动安装）
 - **demo**：`demo/index.html` + `demo/app.ts`；`pnpm --filter @andares/pdeditor build:demo` 用 esbuild 产出**单文件** `demo-dist/index.html`（file:// 双击可用，内联 IIFE；含低 UI 嵌入示例、基础工具栏 UI、框架用法、浏览器几何自检）；`dev` 仍用 vite 热更新
 - **集成指南（给其他 agent）**：`skill/pdeditor/SKILL.md`——选入口 / 各框架可复制代码 / 低 UI 嵌入契约 / 禁止事项 / 集成后自测清单。**其他 agent 要把输入框嵌进别的项目时，先读它**（本会话/后续会话都适用，不要重新推导一遍）。它随 npm 包 `@andares/promptdown` 发布（`skill/` 目录），本机软链即可被自动发现
 - **变更记录**：`packages/editor/CHANGELOG.md`（独立版本线；开发期条目写 `packages/editor/CHANGELOG.dev.md`，`pnpm release-editor` 自动归档）

@@ -89,6 +89,8 @@ import "@andares/pdeditor/element/auto";
 
 ```jsx
 // Solid
+import "@andares/pdeditor/element/auto";
+// 受控：元素对同值回写是 no-op（不动光标、不清撤销）
 <pd-editor ref={el} prop:value={value()} on:pd-input={(e) => setValue(e.detail.value)} />
 ```
 
@@ -127,11 +129,12 @@ editor.destroy();         // 只移除引擎自己的 .pd-root，不动挂载点
 ## 3. 低 UI 嵌入契约（“嵌进去不突兀”的关键）
 
 - **字体/字号/颜色全部继承宿主**（默认无 backdrop、无边框、无圆角）；只有 `line-height: 1.5` 是温和默认。
-- **高度**：不设高度 → 随内容自增；宿主给 `height` / `max-height` → 自动内滚并同步高亮层。
+- **高度**：不设高度 → 随内容自增；宿主给 `height` / `max-height` → 填满可用区，超出内滚并同步高亮层；内容变短会自行收回。
   元素默认 `height: auto`（聊天框里不会被拉伸）；要填满已知高度容器时显式给 `height: 100%`：
   ```css
   .composer pd-editor { height: 100%; }   /* 容器 height: 120px */
   ```
+- **宿主自己维护伸缩算法**（聊天框的“1 行 → 长高 → 封顶”）：高度切回 `auto` → `el.refreshLayout()` → 读 `el.getContentHeight()`（含内部 padding、不含宿主 border）。
 - **主题只用 CSS 变量**（宿主不需要知道内部结构）：
   ```css
   pd-editor {
@@ -151,7 +154,7 @@ editor.destroy();         // 只移除引擎自己的 .pd-root，不动挂载点
 
 ## 4. 不要做（会破坏覆盖层对齐或造成重复打包）
 
-1. **不要**给宿主容器的 `padding` 期望它生效：内部 padding 由 `styles.padding` / CSS 管理（写挂载点 padding 会让两层错位）。
+1. **不要**给宿主容器的 `padding` 期望它生效：内部 padding 由 `styles.padding` 管（元素用 `el.styles = { padding: "12px" }`，工厂用 `styles`）；写挂载点 padding 会让两层错位。
 2. **不要**用 token 样式改字形宽度或盒模型：`.pd-key` 等只改 `color`（`opacity`/`text-decoration` 可），
    加 `font-size` / `padding` / `border` / `font-weight` 会让透明 textarea 与高亮层错位。
 3. **不要**同时 import 两个入口（如 `@andares/pdeditor` + `@andares/pdeditor/pd`），引擎会被打两份。
@@ -163,19 +166,26 @@ editor.destroy();         // 只移除引擎自己的 .pd-root，不动挂载点
 
 ## 5. API 速查
 
-**选项**（工厂 / 元素 property 同义）：`value`、`language`、`placeholder`、`lineNumbers`、
+**选项**（工厂）：`value`、`language`、`placeholder`、`lineNumbers`、
 `indentUnit`、`readOnly`、`disabled`、`maxLength`、`spellcheck`、`tabBehavior`（`indent`|`focus`）、
 `historyLimit`、`historyDebounce`、`highlightThreshold`、`styles`、`highlight`、`dir`、
 `ariaLabel` / `ariaLabelledby` / `ariaDescribedby`、`onValueChange`。
+
+> **支持矩阵**：`styles`、`highlight`、`historyLimit`、`historyDebounce`、`highlightThreshold`
+> 等对象/函数类选项只在工厂层完整可用；元素与 React 包装只转发下面列出的 property（`styles` 已可用）。
+> 要这些工厂专属项就用 `createPdEditor`。
 
 **元素属性**（声明式）：`value` `language` `placeholder` `indent-unit` `line-numbers`
 `tab-behavior` `readonly` `disabled` `maxlength` `name` `spellcheck` `inputmode` `enterkeyhint`
 `dir` `shadow="false"` `aria-*`；表单关联（`name` + reset/disabled）在支持 `ElementInternals` 时可用。
 
+**元素 property**（对象/函数只能走 property）：`value` `language` `placeholder` `readOnly` `disabled`
+`lineNumbers` `indentUnit` `tabBehavior` `maxLength` `name` `highlight` `styles`。
+
 **方法**：`setValue(v, {resetHistory})` `getValue()` `setLanguage(l)` `setPlaceholder(t)`
-`setReadOnly(b)` `setDisabled(b)` `setLineNumbers(b)` `update(opts)` `focus()` `blur()`
-`undo()` `redo()` `insertText(t)` `getSelection()` `setSelection(s,e)` `destroy()`；
-另有 `textarea` / `root` / `pre` 三个 DOM 出口。
+`setReadOnly(b)` `setDisabled(b)` `setLineNumbers(b)` `update(opts)` `refreshLayout()`
+`getContentHeight()` `focus()` `blur()` `undo()` `redo()` `insertText(t)` `getSelection()`
+`setSelection(s,e)` `destroy()`；另有 `textarea` / `root` / `pre` 三个 DOM 出口。
 
 **事件**（元素层，均 `bubbles` + `composed`）：`pd-input`（`{value}`，也含撤销/insertText）、
 `pd-change`（失焦且值变）、`pd-focus` / `pd-blur`、`pd-language-change`、`pd-ready`（`{editor}`）。
@@ -186,12 +196,13 @@ shadow 内原生 `change` 不穿边界，用 `pd-change`。
 ## 6. 集成后自测（三步，几分钟）
 
 1. 依赖与裁剪：装完在消费项目里 `vite build`，确认产物体积与入口匹配（例如只引 `/element/auto` 不应出现 `prism` 字样）。
-2. 真实浏览器里跑这几条（jsdom 测不了几何）：
+2. 库自身的真实几何回归：`pnpm --filter @andares/pdeditor test:browser`（Chromium / Firefox / WebKit 三个 project，缺引擎直接失败）。
+3. 真实浏览器里跑这几条（jsdom 测不了几何）：
    - 空值 placeholder 可见；输入后消失；
    - 宿主给了固定高度时能滚动，且滚动后**高亮文字与光标不错位**；
    - `Tab` 缩进、`Escape` 后下一次 `Tab` 移焦；
    - 宿主改 `--pd-font-size` 后两层仍然对齐。
-3. 参考实现：本仓库 `packages/editor/demo/`（低 UI 示例 + 基础工具栏 UI + 页面内 10 项几何自检）。
+3. 参考实现：本仓库 `packages/editor/demo/`（低 UI 示例 + 基础工具栏 UI + 页面内几何自检），以及 `packages/editor/test/browser/embedding.spec.ts`（三引擎回归）。
    ```bash
    pnpm --filter @andares/pdeditor build:demo   # → packages/editor/demo-dist/index.html，双击即可打开
    ```

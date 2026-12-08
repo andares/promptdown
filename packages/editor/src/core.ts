@@ -70,6 +70,18 @@ export interface PdEditorInstance {
 	setLineNumbers(enabled: boolean): void;
 	/** 运行时更新选项（样式/padding/语言/只读/行号/缩进等） */
 	update(options: Partial<PdEditorOptions>): void;
+	/**
+	 * 立即重新判定高度模式（auto-grow ↔ 内滚）。
+	 * 宿主在切换自身 height/max-height 之后调用；正常输入由 rAF 合并调度，
+	 * 这里只给“必须在同一帧读几何”的宿主测高算法用。
+	 */
+	refreshLayout(): void;
+	/**
+	 * 内容高度（含编辑器内部 padding，不含宿主 border）。
+	 * 内滚状态下返回内容总高而不是被压住的可见高度，宿主可据此实现
+	 * “先 auto 测高、再设上限”的伸缩算法。
+	 */
+	getContentHeight(): number;
 	focus(): void;
 	blur(): void;
 	undo(): void;
@@ -198,7 +210,10 @@ function kebab(key: string): string {
  */
 const BASE_ROOT =
 	"position:relative;display:block;box-sizing:border-box;width:100%;" +
-	"height:auto;max-height:inherit;overflow:hidden;text-align:start;margin:0;border:0;" +
+	// 确定高度的宿主（固定 height / 手动拖拽 / 已被 max-height 封顶）下，
+	// root 必须至少铺满可用区域；否则短内容只占第一行，下面一大片空白点不进去。
+	// 宿主高度为 auto 时这个百分比按 CSS 规则退化为 auto，不影响 auto-grow。
+	"min-height:100%;height:auto;max-height:inherit;overflow:hidden;text-align:start;margin:0;border:0;" +
 	"font-family:var(--pd-font-family,inherit);font-size:var(--pd-font-size,inherit);" +
 	"line-height:var(--pd-line-height,1.5);letter-spacing:var(--pd-letter-spacing,inherit);" +
 	"color:var(--pd-color,inherit);background:var(--pd-background,transparent);tab-size:4;" +
@@ -231,7 +246,7 @@ const BASE_PLACEHOLDER =
 	"margin:0;border:0;overflow:hidden;scrollbar-gutter:stable;pointer-events:none;user-select:none;" +
 	"white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;" +
 	"font:inherit;line-height:inherit;letter-spacing:inherit;tab-size:inherit;" +
-	"color:inherit;opacity:var(--pd-placeholder-opacity,0.5);z-index:1;";
+	"color:var(--pd-placeholder-color,inherit);opacity:var(--pd-placeholder-opacity,0.5);z-index:1;";
 
 function createPart<K extends keyof HTMLElementTagNameMap>(
 	tag: K,
@@ -372,6 +387,17 @@ export function createCoreEditor(
 		if (Math.abs(current - avail) > 0.5) root.style.height = `${avail}px`;
 		syncScroll();
 	}
+	/**
+	 * 内容高度（含内部 padding）。
+	 *
+	 * `pre.scrollHeight` 在两种模式下都是内容总高，所以内滚状态也能拿到真实高度，
+	 * 不会被 root 的临时高度骗到。按盒模型语义返回值以 px 为单位、无四舍五入。
+	 */
+	function contentHeight(): number {
+		// 躲开 `display:none` 的容器：scrollHeight 此时为 0，不能当真。
+		if (typeof pre.scrollHeight === "number" && pre.scrollHeight > 0) return pre.scrollHeight;
+		return pre.clientHeight;
+	}
 	function scheduleLayout() {
 		if (layoutRaf) return;
 		if (typeof requestAnimationFrame !== "function") {
@@ -393,6 +419,25 @@ export function createCoreEditor(
 
 	const onScroll = () => syncScroll();
 
+	/**
+	 * 值 + 选区的唯一边界。
+	 *
+	 * 原生 `maxlength` 只挡得住浏览器自己处理的输入；PD 插件（Enter 续行、Tab 缩进）
+	 * 直接构造新值写回 textarea，原生属性对它不生效。所有写值路径都必须经过这里，
+	 * 否则“2000 字上限”会随入口不同而不同。
+	 */
+	const bounded = (next: string, selStart: number, selEnd: number) => {
+		const limit = opts.maxLength;
+		if (limit === undefined || limit < 0 || next.length <= limit) {
+			return { value: next, selStart, selEnd };
+		}
+		return {
+			value: next.slice(0, limit),
+			selStart: Math.max(0, Math.min(selStart, limit)),
+			selEnd: Math.max(0, Math.min(selEnd, limit)),
+		};
+	};
+
 	const commit = (next: string, selStart: number, selEnd: number) => {
 		value = next;
 		committedValue = next;
@@ -402,19 +447,25 @@ export function createCoreEditor(
 
 	const handleInput = (event?: Event) => {
 		if (destroyed) return;
-		const next = normalizeEol(ta.value);
-		// 组合期：只同步渲染层（不提交、不通知、不入历史）
+		const raw = normalizeEol(ta.value);
+		// 组合期：只同步渲染层（不提交、不通知、不入历史）。
+		// 组合中的中间态不截断：截断拼音会打断输入法；提交交给随后的 input 事件。
 		if (composing || (event as InputEvent | undefined)?.isComposing) {
-			value = next;
+			value = raw;
 			render();
 			return;
 		}
-		if (next !== value) {
-			value = next;
+		const next = bounded(raw, ta.selectionStart, ta.selectionEnd);
+		if (next.value !== raw) {
+			ta.value = next.value;
+			ta.setSelectionRange(next.selStart, next.selEnd);
+		}
+		if (next.value !== value) {
+			value = next.value;
 			render();
 		}
-		if (next !== committedValue) {
-			commit(next, ta.selectionStart, ta.selectionEnd);
+		if (next.value !== committedValue) {
+			commit(next.value, next.selStart, next.selEnd);
 		}
 	};
 
@@ -465,19 +516,17 @@ export function createCoreEditor(
 	};
 
 	const applySnapshot = (snap: HistorySnapshot) => {
-		const selStart =
+		const rawStart =
 			snap.selStart >= 0 ? snap.selStart : Math.min(snap.value.length, ta.selectionStart);
-		const selEnd = snap.selEnd >= 0 ? snap.selEnd : selStart;
-		value = snap.value;
-		committedValue = snap.value;
-		ta.value = snap.value;
-		ta.setSelectionRange(
-			Math.max(0, Math.min(selStart, snap.value.length)),
-			Math.max(0, Math.min(selEnd, snap.value.length)),
-		);
+		const rawEnd = snap.selEnd >= 0 ? snap.selEnd : rawStart;
+		const boundedSnap = bounded(snap.value, rawStart, rawEnd);
+		value = boundedSnap.value;
+		committedValue = boundedSnap.value;
+		ta.value = boundedSnap.value;
+		ta.setSelectionRange(boundedSnap.selStart, boundedSnap.selEnd);
 		render();
 		syncScroll();
-		opts.onValueChange?.(snap.value);
+		opts.onValueChange?.(boundedSnap.value);
 	};
 
 	const undo = (): boolean => {
@@ -533,29 +582,38 @@ export function createCoreEditor(
 			selectionEnd: ta.selectionEnd,
 		};
 		let next = base;
+		let patched = false;
 		for (const plugin of plugins) {
 			const patch = plugin(next, event);
-			if (patch) next = { ...next, ...patch };
+			if (patch) {
+				next = { ...next, ...patch };
+				patched = true;
+			}
 		}
+		if (!patched) return;
+		// 插件一旦想改，就由编辑器全权处理：即使长度上限把结果压回原值，
+		// 也要吃掉这次按键，否则浏览器会自己插入一个换行/缩进突破上限。
+		event.preventDefault();
+		const after = bounded(next.value, next.selectionStart, next.selectionEnd);
 		if (
-			next.value !== base.value ||
-			next.selectionStart !== base.selectionStart ||
-			next.selectionEnd !== base.selectionEnd
+			after.value === base.value &&
+			after.selStart === base.selectionStart &&
+			after.selEnd === base.selectionEnd
 		) {
-			event.preventDefault();
-			value = next.value;
-			ta.value = next.value;
-			ta.setSelectionRange(next.selectionStart, next.selectionEnd);
-			committedValue = next.value;
-			render();
-			scheduleHistory({
-				value: next.value,
-				selStart: next.selectionStart,
-				selEnd: next.selectionEnd,
-			});
-			opts.onValueChange?.(next.value);
-			syncScroll();
+			return;
 		}
+		value = after.value;
+		ta.value = after.value;
+		ta.setSelectionRange(after.selStart, after.selEnd);
+		committedValue = after.value;
+		render();
+		scheduleHistory({
+			value: after.value,
+			selStart: after.selStart,
+			selEnd: after.selEnd,
+		});
+		opts.onValueChange?.(after.value);
+		syncScroll();
 	};
 
 	const onFocus = () => root.classList.add("pd-focused");
@@ -586,9 +644,9 @@ export function createCoreEditor(
 		setTrustedHtml(pre, `${html}<br/>`);
 		if (lineNumbersOn) renderLines();
 		updatePlaceholder();
-		// 不在输入热路径强制布局：高度/滚动同步交给 ResizeObserver、scroll 事件与
-		// 程序化操作（setValue/undo/insertText）。无 RO 的旧环境才降级为 rAF 测高。
-		if (!resizeObserver) scheduleLayout();
+		// 内容变了就一定要重新判定高度模式：RO 只在宿主/root 尺寸变化时触发，
+		// 而“内滚状态下删短内容”正是 root 尺寸不变、内容变短的情形。
+		scheduleLayout();
 	}
 
 	function renderLines() {
@@ -694,18 +752,15 @@ export function createCoreEditor(
 		setValue(next, setOptions) {
 			if (destroyed) return;
 			if (composing) return;
-			let v = normalizeEol(next);
-			if (opts.maxLength !== undefined && opts.maxLength >= 0) {
-				v = v.slice(0, opts.maxLength);
-			}
+			const boundedValue = bounded(normalizeEol(next), 0, 0).value;
 			debouncedCommit.cancel();
-			value = v;
-			committedValue = v;
-			ta.value = v;
-			ta.setSelectionRange(v.length, v.length);
+			value = boundedValue;
+			committedValue = boundedValue;
+			ta.value = boundedValue;
+			ta.setSelectionRange(boundedValue.length, boundedValue.length);
 			if (setOptions?.resetHistory ?? true) {
 				undoStack.length = 0;
-				undoStack.push({ value: v, selStart: -1, selEnd: -1 });
+				undoStack.push({ value: boundedValue, selStart: -1, selEnd: -1 });
 				redoStack.length = 0;
 			}
 			render();
@@ -767,7 +822,7 @@ export function createCoreEditor(
 				}
 			}
 			if (next.value !== undefined) {
-				value = normalizeEol(next.value);
+				value = bounded(normalizeEol(next.value), 0, 0).value;
 				committedValue = value;
 				ta.value = value;
 				undoStack.length = 0;
@@ -786,6 +841,17 @@ export function createCoreEditor(
 			applyStyles();
 			render();
 			syncScroll();
+		},
+		refreshLayout() {
+			if (destroyed) return;
+			if (layoutRaf && typeof cancelAnimationFrame === "function") {
+				cancelAnimationFrame(layoutRaf);
+				layoutRaf = 0;
+			}
+			updateLayout();
+		},
+		getContentHeight() {
+			return contentHeight();
 		},
 		focus() {
 			ta.focus();
@@ -829,7 +895,6 @@ export function createCoreEditor(
 			ta.setSelectionRange(clamp(start), clamp(end));
 		},
 		destroy() {
-			if (destroyed) return;
 			destroyed = true;
 			debouncedCommit.cancel();
 			resizeObserver?.disconnect();
