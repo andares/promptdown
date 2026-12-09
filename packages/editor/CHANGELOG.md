@@ -5,6 +5,13 @@
 > `pnpm release-editor` 在 bump 后自动归档为本文件最新章节（`## X.Y.Z (YYYY-MM-DD)`，最新在前）并删除 dev 文件。
 > 本文件自 0.4.1 起按发布纪律维护；更早版本依据 npm 元数据与 git 历史补录。
 
+## 0.5.2 (2026-12-09)
+
+- **初始值也受长度上限约束**：构造编辑器时传入的 `value` 现在与后续输入、粘贴、插件和程序化写入一样经过 `maxLength`；custom element 挂载前的 `value` attribute 也会同步为截断后的实际值。
+- **程序化更新不再混入旧撤销快照**：`update({value})` 会取消更新前输入尚未落栈的 debounce history，之后的 undo 不会回到更新前的文本。
+- **测高 API 自己先刷新**：`getContentHeight()` 现在先同步重判布局模式，内滚状态下刚删短内容也会直接返回真实内容高度，不再要求调用方额外等待一帧或手动刷新才能得到正确值。
+- **表单值与编辑器实际值一致**：`maxLength` 截断后，`ElementInternals.setFormValue` 收到的是截断后的最终值，而不是未截断的输入原文。
+
 ## 0.5.1 (2026-12-08)
 
 - **受控回写不再丢光标**：`<pd-editor>` 的 `value` property / attribute 与 React `value` 在规范化后同值时不再走 `setValue`——Solid `prop:value`、React 受控重渲染不再把光标推到末尾或清空撤销历史；真正不同的外部值仍按程序化回填（默认重置历史）。
